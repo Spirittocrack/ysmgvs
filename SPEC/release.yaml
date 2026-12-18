@@ -1,0 +1,66 @@
+# Spec release tracked against the three packages.
+#
+# `release` is the specification the implementations ship.
+# `wire_protocol` is the envelope `v` field. It does not move when the
+# spec release moves.
+#
+# tools/parity_check.py fails unless:
+#   - this release equals python/pyproject.toml, rust/Cargo.toml,
+#     typescript/package.json, and the in-code version constants
+#   - wire_protocol equals the in-code wire version constants
+#   - every markdown file under SPEC/ is listed here
+#   - every listed file contains **Release:** <release>
+
+release: "1.21.0"
+wire_protocol: 1
+status: current
+since: "2026-12-17"
+
+documents:
+  - SPEC/features/app-pubsub.md
+  - SPEC/features/app-stream.md
+  - SPEC/features/bittorrent-swarm.md
+  - SPEC/features/channel-adapters.md
+  - SPEC/features/browser-preset.md
+  - SPEC/features/channel-browser.md
+  - SPEC/features/channel-hybrid.md
+  - SPEC/features/channel-meshtastic.md
+  - SPEC/features/channel-reticulum.md
+  - SPEC/features/channel-peer.md
+  - SPEC/features/chain-rewards.md
+  - SPEC/features/chain-transfer.md
+  - SPEC/features/cli-node.md
+  - SPEC/features/consensus-avalanche.md
+  - SPEC/features/consensus-beacon.md
+  - SPEC/features/consensus-hotstuff.md
+  - SPEC/features/consensus-pbft.md
+  - SPEC/features/consensus-tendermint.md
+  - SPEC/features/consensus-poa.md
+  - SPEC/features/consensus-pox.md
+  - SPEC/features/consensus-ouroboros.md
+  - SPEC/features/consensus-poet.md
+  - SPEC/features/consensus-pos.md
+  - SPEC/features/consensus-pow.md
+  - SPEC/features/crypto-box.md
+  - SPEC/features/crypto-ecdsa.md
+  - SPEC/features/crypto-vdf.md
+  - SPEC/features/crypto-vrf.md
+  - SPEC/features/discovery-ban.md
+  - SPEC/features/discovery-local.md
+  - SPEC/features/discovery-nat.md
+  - SPEC/features/discovery-peer.md
+  - SPEC/features/fees-policy.md
+  - SPEC/features/ledger-balance.md
+  - SPEC/features/ledger-utxo.md
+  - SPEC/features/mempool-basic.md
+  - SPEC/features/node-preset.md
+  - SPEC/features/protocol-chat.md
+  - SPEC/features/protocol-crdt-kv.md
+  - SPEC/features/protocol-dht.md
+  - SPEC/features/protocol-pubsub.md
+  - SPEC/features/storage-index.md
+  - SPEC/features/storage-persistent.md
+  - SPEC/features/wire-channel.md
+  - SPEC/features/wire-paths.md
+  - SPEC/semantics-v1.md
+  - SPEC/wire-v1.md

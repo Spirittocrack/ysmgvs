@@ -1,0 +1,30 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Rust
+target/
+**/*.rs.bk
+
+# TypeScript
+node_modules/
+*.tsbuildinfo
+typescript/dist/
+*.tgz
+
+# Editors and OS
+.DS_Store
+.idea/
+*.swp
+
+# Brand — identity and templates are committed; per-release PNGs are local
+brand/out/

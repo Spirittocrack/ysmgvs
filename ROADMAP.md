@@ -1,0 +1,903 @@
+# Chaincraft Roadmap
+
+Chaincraft is an open-source framework for peer-to-peer protocols. The ordinary
+object is local: a chat room, publish-subscribe, a BitTorrent swarm, or a
+content-addressed store. Consensus, ledgers, and sync are a feature class in
+the same library, not the default.
+
+Three implementations — Python, Rust, and TypeScript — are held at **100%
+feature parity**. The spec release is **1.21.0** (`SPEC/release.yaml`). The
+wire envelope `v` stays **1**. Tagged
+[`v1.21.0`](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.21.0).
+Published: [PyPI `chaincraft` 1.21.0](https://pypi.org/project/chaincraft/1.21.0/),
+[crates.io `chaincraft` 1.21.0](https://crates.io/crates/chaincraft/1.21.0),
+[npm `@chaincraft/core` 1.21.0](https://www.npmjs.com/package/@chaincraft/core/v/1.21.0).
+
+Parity is a CI gate, not a promise. This document states the commitment, the
+machinery that enforces it, what has already shipped, and what comes next.
+
+---
+
+## 1. The commitment
+
+> Every capability of Chaincraft exists in all three implementations, with
+> identical observable behaviour, verified by shared conformance vectors on
+> every pull request.
+
+### What parity means
+
+- **Wire parity.** Byte-identical output for the same input. Any node talks to
+  any node.
+- **Semantic parity.** The same message sequence produces the same state and
+  the same digests in all three.
+- **Feature parity.** Every protocol, consensus algorithm, ledger model, fee
+  policy, mempool behaviour, and storage rule exists in all three.
+- **Behavioural parity.** The same inputs produce the same outputs, the same
+  rejections, and the same error *classes*.
+
+### What parity does not mean
+
+Parity is of **capability and behaviour**, not of syntax. Forcing one language
+to imitate another's idiom produces code that is bad in all three. These differ
+freely:
+
+| Free to differ | Example |
+|---|---|
+| Naming convention | `add_message` / `addMessage` / `add_message` |
+| Async model | `asyncio` / `tokio` / promises |
+| Error representation | exceptions / `Result<T, E>` / thrown `Error` subclasses |
+| Memory and ownership | GC / borrow checker / GC |
+| Package layout | modules / crates / ESM entry points |
+| Native optimizations | `coincurve` / `secp256k1` crate / WebCrypto |
+
+A user should be able to describe a behaviour in prose and find it in all
+three. They should not expect to copy code between them.
+
+The one registry exemption is `wire.framing-udp` for TypeScript: browsers have
+no raw UDP socket, and UDP is optional at Level 0. Node.js may grow a datagram
+path later; browser builds must not claim the cap.
+
+---
+
+## 2. Why this is tractable
+
+Full parity across languages usually fails because drift is invisible and
+porting is manual. Both are now solvable:
+
+1. **The spec is the source of truth, not any implementation.** Features are
+   specified in `SPEC/` before they are written. Three implementations target a
+   document, not each other.
+2. **Conformance vectors make behaviour executable.** Every feature ships
+   golden vectors. A divergence is a red test on a pull request, not a bug
+   report months later. The tree currently holds conformance cases across 48
+   vector files under `conformance/vectors/`.
+3. **A machine-readable parity registry.** `SPEC/features.yaml` records every
+   feature and its status per language. All 62 features are implemented in
+   Python and Rust; TypeScript implements 61, plus the UDP framing exemption.
+4. **A CI gate that fails on drift.** `tools/parity_check.py` cross-checks the
+   registry against what each implementation reports, and enforces the 14-day
+   porting deadline.
+5. **`AGENTS.md` is the contributor contract.** Every contributor, human or
+   otherwise, reads the same rules.
+
+---
+
+## 3. The three levels
+
+Levels no longer describe *how much* compatibility we want — all three are
+mandatory. They describe **how each layer is verified**.
+
+### Level 0 — Wire parity · verified byte-for-byte
+
+**Spec:** `SPEC/wire-v1.md` · **Gate:** golden vectors + live 3×3 mesh matrix
+
+Canonical JSON, payload digest, envelope, framing, control messages, version
+negotiation, signatures, and the gossip / link-control split (`wire.paths`).
+
+Envelope `v` stays 1. A change to envelope bytes is a protocol version bump. A
+new vector file for a Level 2 feature is not. CI still posts a wire-protocol
+notice for any diff under `conformance/vectors/`. The pull request must name
+the files and say why.
+
+### Level 1 — Semantic parity · verified by replay
+
+**Spec:** `SPEC/semantics-v1.md` · **Gate:** replay vectors, no networking
+
+Apply pipeline, `receive` for a prototype, `StateMemento` when a consensus
+object syncs, merkelized digests, replacement tie-breaking. Each implementation
+replays a fixed message sequence and must produce identical state.
+
+### Level 2 — Feature parity · verified by the parity registry
+
+**Spec:** `SPEC/features.yaml` plus per-feature specs · **Gate:**
+`tools/parity_check.py`
+
+Non-consensus protocols (publish-subscribe, BitTorrent, storage), consensus
+algorithms, ledger models, fee policies, mempool, discovery, CLI. Gossip is
+relayed. `link.*` and `ctl.*` stay on the peer that delivered them. Every
+feature carries an entry in the registry and a status per language.
+
+---
+
+## 4. The parity machine
+
+### 4.1 Feature registry
+
+`SPEC/features.yaml` is the single record of what exists:
+
+```yaml
+- id: consensus.pow
+  level: 2
+  spec: SPEC/features/consensus-pow.md
+  summary: Proof-of-work consensus object
+  vectors: conformance/vectors/consensus-pow.json
+  status:
+    python:     { state: implemented, since: "2026-09-09" }
+    rust:       { state: implemented, since: "2026-09-09" }
+    typescript: { state: implemented, since: "2026-09-09" }
+```
+
+Four states:
+
+| State | Meaning |
+|---|---|
+| `implemented` | Present, vectors passing |
+| `in-progress` | Being ported; `issue` is required |
+| `planned` | Accepted, not started |
+| `exempt` | Genuinely inapplicable; `reason` is required and reviewed |
+
+`exempt` is narrow. It covers *implementation mechanisms* that cannot cross a
+language boundary — a WebCrypto backend has no meaning in Rust. It never covers
+a capability a user can observe.
+
+### 4.2 Self-reporting manifests
+
+Each implementation exports the feature IDs it claims:
+
+| Language | Command |
+|---|---|
+| Python | `python -m chaincraft.features` |
+| Rust | `cargo run --bin chaincraft-features` |
+| TypeScript | `npm run --silent features` |
+
+`tools/parity_check.py` runs all three and diffs them against the registry. A
+registry claiming a feature the implementation does not report is a hard
+failure.
+
+### 4.3 The gate
+
+`tools/parity_check.py` fails a pull request when:
+
+1. A registry entry disagrees with an implementation's manifest.
+2. A feature is `implemented` somewhere and `planned` elsewhere with no
+   tracking issue.
+3. A feature has been non-`implemented` in some language for longer than the
+   grace period, currently **14 days**.
+4. An `exempt` entry has no reason, or the reason is unreviewed.
+5. A feature has no vectors and is not Level 2 documentation-only.
+
+A feature may land in one language first. It then has **14 days** to reach the
+other two. On merge of a feature that is not yet universal, CI opens a
+`parity-gap` issue per missing language. At day 14 the parity gate turns red
+on `main` and blocks releases until the gap is closed.
+
+---
+
+## 5. Shipped
+
+The original build-out (wire freeze, three language cores, the parity gate,
+live 3×3 interop, Level 1 replay, Level 2 backfill, and a mixed-language
+BitTorrent swarm) landed in **1.0.0**. Later minors add features in lockstep.
+
+| Version | What shipped | Issues |
+|---|---|---|
+| [1.0.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.0.0) | Lockstep packages, wire v1, channel URIs, in-memory adapters (`udp`, `mailto`, `webrtc`, `forum`, `pipe`), NAT traversal, `app.pubsub`, `app.stream` | [#1](https://github.com/jose-compu/chaincraft-monorepo/issues/1), [#38](https://github.com/jose-compu/chaincraft-monorepo/issues/38), [#39](https://github.com/jose-compu/chaincraft-monorepo/issues/39), [#40](https://github.com/jose-compu/chaincraft-monorepo/issues/40) |
+| [1.1.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.1.0) | Public unicast IPv4 and DNS `connect`, default listen `0.0.0.0:9735`, live peer cap 256 | [#49](https://github.com/jose-compu/chaincraft-monorepo/issues/49), [#50](https://github.com/jose-compu/chaincraft-monorepo/issues/50), [#51](https://github.com/jose-compu/chaincraft-monorepo/issues/51) |
+| [1.2.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.2.0) | PeerJS ids, `fetch_peer_id`, `@chaincraft/core/browser` (no `node:net`) | [#53](https://github.com/jose-compu/chaincraft-monorepo/issues/53), [#54](https://github.com/jose-compu/chaincraft-monorepo/issues/54), [#55](https://github.com/jose-compu/chaincraft-monorepo/issues/55) |
+| [1.3.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.3.0) | Hybrid mesh across schemes, localhost UDP listener, `cli.node` channel URIs | [#2](https://github.com/jose-compu/chaincraft-monorepo/issues/2), [#45](https://github.com/jose-compu/chaincraft-monorepo/issues/45) |
+| [1.4.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.4.0) | Pedagogical Avalanche (Slush, Snowflake, Snowball) and last-write-wins CRDT | [#5](https://github.com/jose-compu/chaincraft-monorepo/issues/5), [#11](https://github.com/jose-compu/chaincraft-monorepo/issues/11) |
+| [1.5.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.5.0) | Optional validated message-field index (`storage.index`) | [#4](https://github.com/jose-compu/chaincraft-monorepo/issues/4) |
+| [1.6.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.6.0) | Proof of Authority | [#8](https://github.com/jose-compu/chaincraft-monorepo/issues/8) |
+| [1.7.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.7.0) | Proof of Elapsed Time (closes the rest of #8) | [#8](https://github.com/jose-compu/chaincraft-monorepo/issues/8) |
+| [1.8.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.8.0) | Chained VRF randomness beacon | [#14](https://github.com/jose-compu/chaincraft-monorepo/issues/14) |
+| [1.9.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.9.0) | Proof of Transfer (PoX) | [#15](https://github.com/jose-compu/chaincraft-monorepo/issues/15) |
+| [1.10.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.10.0) | Peer banning and unsolicited-message policy | [#3](https://github.com/jose-compu/chaincraft-monorepo/issues/3) |
+| [1.11.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.11.0) | Ouroboros slot-leader PoS | [#19](https://github.com/jose-compu/chaincraft-monorepo/issues/19) |
+| [1.12.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.12.0) | Signed account transfers (`chain.transfer`) and `node.preset` | |
+| [1.12.1](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.12.1) | Transfer driver fixes across all nine consensus modules | |
+| [1.12.2](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.12.2) | `node.preset` consensus config keys, object `state()` on preset handles, expanded preset vectors | |
+| [1.13.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.13.0) | Safer `chain.transfer` verification, `protocol.chat`, `protocol.pubsub` | [#95](https://github.com/jose-compu/chaincraft-monorepo/issues/95), [#9](https://github.com/jose-compu/chaincraft-monorepo/issues/9), [#10](https://github.com/jose-compu/chaincraft-monorepo/issues/10) |
+| [1.14.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.14.0) | `crypto.box`, opt-in sealed `protocol.chat` and `protocol.pubsub` | [#13](https://github.com/jose-compu/chaincraft-monorepo/issues/13) |
+| [1.14.1](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.14.1) | Faster CI: affected tests, opt-in pre-push hook, daily full suite | |
+| [1.15.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.15.0) | Tendermint-style BFT and HotStuff (`consensus.tendermint`, `consensus.hotstuff`) | [#6](https://github.com/jose-compu/chaincraft-monorepo/issues/6) |
+| [1.16.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.16.0) | Meshtastic LoRa channel and envelope fragments (`channel.meshtastic`) | [#61](https://github.com/jose-compu/chaincraft-monorepo/issues/61), [#62](https://github.com/jose-compu/chaincraft-monorepo/issues/62) |
+| [1.17.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.17.0) | Pedagogical Kademlia-style DHT (`protocol.dht`) | [#12](https://github.com/jose-compu/chaincraft-monorepo/issues/12) |
+| [1.18.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.18.0) | Reticulum (RNS) channel adapter (`channel.reticulum`) | [#113](https://github.com/jose-compu/chaincraft-monorepo/issues/113) |
+| [1.20.2](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.20.2) | Browser data-channel mesh (`channel.browser`) | [#53](https://github.com/jose-compu/chaincraft-monorepo/issues/53) |
+| [1.21.0](https://github.com/jose-compu/chaincraft-monorepo/releases/tag/v1.21.0) | Block reward schedules (`chain.rewards`) on `chain.transfer` | [#138](https://github.com/jose-compu/chaincraft-monorepo/issues/138) |
+
+Consensus already in the library: PoW, PoS, PBFT, Tendermint, HotStuff, PoA,
+PoET, Avalanche (Slush / Snowflake / Snowball), the VRF beacon, PoX, and
+Ouroboros. Ledgers are balance and UTXO.
+
+Channel adapters shipped in 1.0.0 are pedagogical: mail, WebRTC, and forum are
+in-memory buses. A live SMTP/IMAP path, ICE-backed data channels, and a live
+forum adapter remain open (see §6). The 1.3.0 UDP listener is localhost; TCP
+stays the interop default.
+
+---
+
+## 6. Upcoming
+
+### Next
+
+- **Playground transaction transfer and gossip** (website `docs` branch): Transfer
+  control, signed submits, and halving-style rewards in `playground.html` after
+  npm publish (see [#138](https://github.com/jose-compu/chaincraft-monorepo/issues/138)).
+
+- [#18](https://github.com/jose-compu/chaincraft-monorepo/issues/18) Ethereum Gasper (Casper FFG + LMD-GHOST)
+
+### Later 1.x
+
+Each item is a lockstep minor: spec, vectors, and all three implementations.
+
+**Consensus backfill** (pedagogical objects, ticks as messages, no live
+timeouts in the object)
+- [#7](https://github.com/jose-compu/chaincraft-monorepo/issues/7) —
+  DAG, Hashgraph, and gossip-relay engines.
+- [#16](https://github.com/jose-compu/chaincraft-monorepo/issues/16) —
+  Nano Open Representative Voting (block-lattice).
+- [#17](https://github.com/jose-compu/chaincraft-monorepo/issues/17) —
+  Avalanche Snowman and Avalanche DAG (beyond the 1.4.0 family).
+- [#18](https://github.com/jose-compu/chaincraft-monorepo/issues/18) —
+  Ethereum Gasper (Casper FFG + LMD-GHOST).
+- [#20](https://github.com/jose-compu/chaincraft-monorepo/issues/20) —
+  Algorand BA*.
+- [#21](https://github.com/jose-compu/chaincraft-monorepo/issues/21) /
+  [#28](https://github.com/jose-compu/chaincraft-monorepo/issues/28) —
+  Solana Proof of History and Tower, including a simplified cluster.
+- [#22](https://github.com/jose-compu/chaincraft-monorepo/issues/22) —
+  Stellar SCP (Federated Byzantine Agreement). Spec work is also in
+  [PR #69](https://github.com/jose-compu/chaincraft-monorepo/pull/69).
+- [#23](https://github.com/jose-compu/chaincraft-monorepo/issues/23) —
+  Chia Proof of Space and Time.
+- [#24](https://github.com/jose-compu/chaincraft-monorepo/issues/24) —
+  Narwhal mempool + Bullshark / Mysticeti DAG-BFT.
+- [#25](https://github.com/jose-compu/chaincraft-monorepo/issues/25) —
+  Polkadot BABE + GRANDPA.
+- [#26](https://github.com/jose-compu/chaincraft-monorepo/issues/26) —
+  IOTA Tangle (approval-weighted DAG).
+- [#27](https://github.com/jose-compu/chaincraft-monorepo/issues/27) —
+  Simplified Ethereum 2.0 Beacon Chain.
+
+**Live channels and radio**
+
+These extend adapters that already exist as in-memory or localhost buses.
+
+- [#30](https://github.com/jose-compu/chaincraft-monorepo/issues/30) —
+  Email (SMTP/IMAP store-and-forward).
+- [#31](https://github.com/jose-compu/chaincraft-monorepo/issues/31) —
+  Live WebRTC data channels (ICE), beyond the in-memory bus.
+- [#32](https://github.com/jose-compu/chaincraft-monorepo/issues/32) —
+  Live web-forum / append-only thread adapter.
+- [#63](https://github.com/jose-compu/chaincraft-monorepo/issues/63),
+  [#65](https://github.com/jose-compu/chaincraft-monorepo/issues/65),
+  [#66](https://github.com/jose-compu/chaincraft-monorepo/issues/66) —
+  Meshtastic hybrid hop, host companion, and firmware extra.
+- Bitchat-style Bluetooth LE mesh (~7 hops, offline-first) with Nostr relay
+  fallback when the internet is available.
+- Briar-style privacy-focused local + Tor transport channel.
+
+**Yggdrasil-style routing**
+
+Yggdrasil is brought in the way Reticulum and Meshtastic were: a pedagogical
+feature specified in `SPEC/`, pinned by conformance vectors, and shipped in
+lockstep across Python, Rust, and TypeScript. Envelope `v` stays 1.
+
+- **Native routing strategy.** Each node is a router. Routing is mostly
+  shortest-path greedy routing over a spanning tree, and peers exchange bloom
+  filters that summarize what is reachable through each link (keys, peers, or
+  topics). Lookups and messages follow the tree links whose filters match,
+  instead of a Kademlia-style DHT (`protocol.dht`). Nodes stay reachable in a
+  sparse network, and behind NAT once a peering exists, and the tree re-forms
+  when a link fails. This is an opt-in dissemination strategy for larger
+  meshes, chosen per node or through a `node.preset` option, next to the
+  `flood` and `scoped` relay modes of `protocol.pubsub`. Flooding or gossip
+  stays the default for small networks, where it is simpler and good enough.
+  A working name is `protocol.yggdrasil`, carried as gossip like `app.dht`.
+- **Identity and addressing.** Each node has a location-independent
+  cryptographic identity. Yggdrasil derives a stable IPv6 address in
+  `200::/7` from the public key, and the address stays with the node when it
+  moves. In Chaincraft the identity would be an existing node key (Ed25519 or
+  the X25519 key of `crypto.box`). A `yggdrasil:<ipv6>` form would join the
+  address schemes of `wire.channel`, next to `reticulum:` and `meshtastic:`.
+- **Peering and discovery.** Peerings run over any IP link (TCP or TLS in
+  Yggdrasil today). Nearby nodes on the same LAN find each other by
+  multicast. This maps onto the channel adapters and local discovery, with
+  `ctl.hello.listen` still one `host:port`.
+- **Interop over an existing overlay.** Separate from the native strategy, a
+  node could carry Chaincraft envelopes over a running Yggdrasil network,
+  either by using a local Yggdrasil daemon's IPv6 addresses as a plain
+  transport or by joining a public peer. This is a channel adapter in the
+  sense of `channel.meshtastic`, where the other network already routes.
+  Yggdrasil is an alpha research project and its wire format may change, so
+  interop is experimental and gated on a supported version.
+- **Non-goals.** No anonymity guarantee, unlike Tor or I2P. No exit nodes,
+  and not a VPN product. Joining a public peer bridges the local network with
+  that peer's network.
+- **Open questions.** Bloom filter size and false-positive rate; rebuilding
+  the spanning tree under churn; how tree routing interacts with digest
+  deduplication and shared objects; how tree and filter announcements are
+  authenticated and bound to the node identity; which key an address is
+  derived from; and which Yggdrasil wire version an interop adapter accepts.
+
+**Node live console and RPC inspection**
+
+A lockstep minor adds an attachable operator surface for a **running** mesh
+node, complementary to the stdin JSON-lines protocol of `cli.node` (interop
+runner and `connect` / `send` / `ids` / `quit`). Mesh gossip and envelope
+`v` stay **1**; inspection uses a separate JSON-RPC 2.0 control plane that
+does not alter wire framing. Working feature id: `cli.console`.
+
+- **CLI entry (`chaincraft console`, alias `attach`).** Interactive REPL and
+  one-shot query mode (`--exec` / `-c`) targeting a node RPC endpoint.
+  Python: `python3 -m chaincraft.console`; Rust: `chaincraft-console`; TypeScript:
+  `chaincraft-ts-console` (Node.js; not bundled in `@chaincraft/core/browser`).
+- **Transports.** Local HTTP POST for request/response; WebSocket (and optional
+  Server-Sent Events) for `subscribe` notifications; optional Unix domain
+  socket / named pipe on platforms that support it. Default bind:
+  `127.0.0.1` with an ephemeral or configurable port, or a filesystem socket
+  path. Remote bind requires explicit `--rpc-addr` (or equivalent) and is
+  discouraged in presets.
+- **Inspection methods (read-only default).**
+  - **Node identity:** `node_info` (implementation string, spec release,
+    peer id / listen address, uptime, active `node.preset` / protocol and
+    consensus labels, wire envelope `v` = 1).
+  - **Peers and transport:** `peers` (addresses, connection state, RTT where
+    available), gossip relay counters, message drop and rejection tallies.
+  - **Consensus and chain:** `consensus_state` (height, round, slot, view as
+    applicable), configured `block_time_ms`, auto-produce paused flag, latest
+    `StateMemento` / Merkle digest, recent blocks or envelopes via
+    `get_block` / `get_envelope`.
+  - **Ledger and mempool:** `state` (balance, UTXO, or CRDT KV snapshot per
+    active preset), `mempool` (pending queue summary).
+- **Live events.** `subscribe` over WebSocket or SSE streams new blocks,
+  consensus round transitions, peer join/leave, and rejected envelopes (with
+  rejection class, not stack traces).
+- **Optional write/admin controls (opt-in).** Disabled unless the node starts
+  with `--rpc-admin` (name illustrative). When enabled, methods may include:
+  `pause_auto_produce` / `resume_auto_produce`, `set_block_time_ms`,
+  `submit` (signed transfer or protocol message), `connect` / `drop_peer`.
+  Bearer token auth via `--rpc-token` or environment variable when any write
+  method is enabled.
+- **Security defaults.** Read-only inspection on loopback only; no anonymous
+  write surface. Admin and token flags are documented as local-operator
+  features, not safe on `0.0.0.0`.
+- **Parity and conformance.** One normative method catalogue and JSON-RPC
+  error code table in `SPEC/features/cli-console.md`; registry entry
+  `cli.console` in `SPEC/features.yaml`; golden request/response and
+  subscription fixtures under `conformance/vectors/cli-console.json`
+  (generated with the first implementation). Python, Rust, and TypeScript
+  MUST return byte-identical JSON for vector cases. Browser mesh clients keep
+  using Playground and `browser.preset`; they do not expose this RPC server.
+
+**Standalone web explorer**
+
+Ships in the same lockstep minor family as `cli.console`, as a separate binary
+so core node installs stay lean. The explorer is a thin HTTP server plus a
+static UI bundle; it talks to any Chaincraft node over the shared JSON-RPC 2.0
+and WebSocket API (`cli.console` on the node). One build works against Python,
+Rust, and TypeScript nodes without reimplementation. Working feature id:
+`cli.explorer`.
+
+- **Executable and entry points.** Standalone `chaincraft-explorer` (or
+  `chaincraft explorer --rpc <url>`) binding loopback by default. Flags pass
+  through RPC base URL, optional bearer token, and listen address for the UI
+  server. Python, Rust, and TypeScript each publish their own explorer binary;
+  behaviour and RPC usage are identical across implementations.
+- **Network and peers (live).** Peer list or simple graph, per-peer connection
+  state, gossip throughput, drop and rejection counters, and `node_info`
+  (implementation version, wire envelope `v` = 1, active preset).
+- **Protocol and consensus (live).** Surfaces the active engine (`pow`, `poa`,
+  `pos`, `pbft`, `poet`, `avalanche`, `beacon`, `pox`, `ouroboros`,
+  `tendermint`, `hotstuff`, and future presets), current height / round / slot /
+  view, configured `block_time_ms`, auto-produce status, quorum or finality
+  progress where the preset exposes it. WebSocket subscriptions mirror
+  `cli.console` `subscribe` for round and block updates.
+- **Blockchain and historical data.** Paginated block list and detail,
+  envelope and transaction feed, mempool / pending queue, state browser
+  (accounts and balances, UTXO sets, CRDT keys, pubsub topics, Merkle and
+  memento digests). Search by block height, envelope or transaction hash,
+  peer id, or address. Historical pages use RPC `get_block`, `get_envelope`,
+  and `state`; optional local index or SQLite cache (opt-in) accelerates
+  repeated scans without changing node wire behaviour.
+- **Security and deployment.** Read-only UI by default; no admin actions in the
+  explorer process. Optional `Authorization: Bearer` header when the target
+  node requires a token. Static assets are prebuilt (no heavyweight SPA
+  runtime shipped with the binary); suitable for air-gapped or CI artifact
+  download. Spec: `SPEC/features/cli-explorer.md`; vectors:
+  `conformance/vectors/cli-explorer.json` for RPC proxy behaviour and fixed
+  UI fixture snapshots where testable without a browser driver.
+
+**Seamless coordinated node and protocol upgrades (height/time-activated hard forks)**
+
+A lockstep minor adds an operator-controlled path to schedule and activate a
+node binary or P2P protocol ruleset change at a future **block height** or
+**UTC timestamp**, in the style of a coordinated hard fork without silent
+forced updates. Mesh gossip and envelope `v` stay **1** until a future envelope
+bump explicitly ships in 2.0; rule changes within `v` = 1 are expressed as
+preset or feature-flag activations pinned by height or time. Working feature
+id: `node.coordinated_upgrade`.
+
+- **Activation trigger.** Each published upgrade plan names exactly one
+  activation point: either `activate_at_height` (consensus chain height on the
+  active blockchain preset) or `activate_at_utc` (wall-clock instant in UTC).
+  Before the point, the node runs the **current** ruleset and advertises
+  **current** capability bits in `ctl.hello` and console `node_info`. At and
+  after the point, an opted-in node switches atomically to the **staged**
+  ruleset (consensus validation, transaction acceptance, optional wire handler
+  extensions registered in spec). Vectors pin boundary behaviour at height
+  *H − 1*, *H*, and *H + 1* (or the timestamp equivalents).
+
+- **Signed upgrade manifests.** Community upgrades ship as canonical, signed
+  manifest documents (plan id = digest of canonical bytes). Each manifest
+  declares `fork_type` (`patch`, `soft_fork`, or `hard_fork`), the target
+  source (`git_branch`, `git_tag`, or `git_commit`) and/or release
+  `artifact_hash`, spec release, staged ruleset feature set, and exactly one
+  activation point (`activate_at_height` or `activate_at_utc`). Optional
+  **M-of-N maintainer signatures** on the manifest digest let a node accept
+  only plans that meet a configured threshold from a pinned maintainer key
+  set. Nodes reject manifests with unknown fork types, bad signatures, or
+  activation points already passed.
+
+- **Per-node upgrade acceptance policy.** Config key (e.g. `upgrade_policy`)
+  selects how manifests interact with admin consent; default is `manual`.
+  - `manual`: explicit admin approval for every upgrade (patch, soft fork, or hard fork).
+  - `auto-patches`: auto-accept `fork_type: patch` only (non-consensus bug and security fixes); soft and hard forks still need approval.
+  - `auto-soft-forks`: auto-accept backward-compatible `soft_fork` manifests from a configured trusted branch, tag, or maintainer quorum; `hard_fork` requires explicit approval.
+  - `auto-all`: auto-accept soft and hard forks from a configured upstream branch, tag, or signed release channel when manifest signatures satisfy policy.
+  - `veto-window`: pre-stage signed upgrades and activate at the scheduled height or UTC unless the admin vetoes or pins the old ruleset before activation.
+  Trusted sources, quorum keys, and release channels are local config. No
+  policy silently overwrites a running binary without a verified manifest and
+  successful staging. Nodes that decline or veto stay on the prior ruleset;
+  interop with adopters is defined in spec.
+
+- **Delivery and staging ahead of activation.** From an accepted manifest, the
+  node fetch or build path resolves the artefact (git checkout, signed release
+  bundle: Python wheel, crate, npm package, `chaincraft-node` binary). It
+  verifies checksums against `artifact_hash`, optional code-signatures, and
+  preset compatibility, then **pre-stages** the new binary or protocol handler
+  without switching live behaviour until activation.
+
+- **Peer readiness and version signaling.** From acceptance through
+  activation, each node advertises upgrade state in `ctl.hello` (or successor)
+  and `cli.console` / `cli.explorer`: manifest plan id, `fork_type`, spec
+  release, activation height or UTC, staged **ready** flag, active ruleset
+  version, and intended fork choice. Operators can poll peers and aggregate
+  adoption before the trigger. Gossip may relay compact readiness summaries
+  for dashboards without altering envelope `v`.
+
+- **Clean activation and rollback safety.** At the trigger, the node applies
+  the staged ruleset in one deterministic step (no half-old/half-new block
+  validation). If staging failed or the artefact is missing at activation, the
+  node refuses to adopt new rules and logs a hard error; it does not fall back
+  silently to a different ruleset than configured. **Rollback:** before
+  activation, the operator may revoke approval and delete staged artefacts to
+  remain on the current ruleset; after activation, rollback to pre-fork rules
+  requires an explicit down-grade plan (out of scope for automatic revert) and
+  is documented as operator responsibility. Optional pre-activation dry-run
+  mode replays recent blocks against the staged handler on a read-only path.
+
+- **Parity and conformance.** Normative plan schema and state machine in
+  `SPEC/features/node-coordinated-upgrade.md`; registry entry
+  `node.coordinated_upgrade` in `SPEC/features.yaml`; golden vectors under
+  `conformance/vectors/node-coordinated-upgrade.json` (manifest verification,
+  each `upgrade_policy` mode, staging, boundary activation, veto-window,
+  declined-peer behaviour). Python, Rust, and TypeScript
+  MUST match observable transitions; browser mesh clients document that
+  coordinated binary upgrades apply to Node-hosted nodes, not in-tab WASM
+  runtimes.
+
+### Quantum-Resistant Cryptography Roadmap
+
+This track adds **NIST-standard post-quantum cryptography (PQC)** across Python,
+Rust, and TypeScript without breaking wire envelope **`v` = 1**. New algorithms
+are opt-in via explicit `alg` tags and optional dependency extras. Lockstep
+spec, vectors, and three implementations apply to each phase, same as any
+other Level 2 feature.
+
+#### Current posture
+
+**Already strong against a harvest-now, decrypt-later threat to symmetric
+cryptography (Grover’s bound):**
+
+| Area | Mechanism | Notes |
+|---|---|---|
+| Payload digests | SHA-256 over canonical JSON | Envelope `id` (wire-v1 §2) |
+| Merkle roots | SHA-256 of canonical JSON | Transfers, blocks, mementos, BitTorrent piece trees |
+| PoW | Double SHA-256 style work | Consensus object, not broken by Shor |
+| AEAD payloads | ChaCha20-Poly1305 (RFC 8439) | `crypto.box` / sealed chat and pubsub |
+| Symmetric key size | 256-bit shared secret material | X25519 output used directly as AEAD key |
+
+**Needs migration (broken by a cryptographically relevant quantum computer via
+Shor’s algorithm on elliptic-curve problems):**
+
+| Area | Today | Risk |
+|---|---|---|
+| Envelope signatures | `ed25519`, `schnorr` (secp256k1) | Forged envelopes and gossip |
+| `chain.transfer` | Schnorr over secp256k1 | Forged transactions |
+| `crypto.box` transport | X25519 ECDH | Session keys decrypted later if recorded |
+| `crypto.vrf` | Deterministic ECDSA on secp256k1 | Predictable or forged VRF outputs |
+| Consensus votes / proposals | Digest signatures tied to node keys | Equivocation, forged commits (PoA, PoS, PBFT, Transfer, Balance, UTXO presets) |
+
+BLS (e.g. future Gasper work in [#18](https://github.com/jose-compu/chaincraft-monorepo/issues/18)) is likewise vulnerable and would migrate with the same agility framework.
+
+#### Standards and interop baseline
+
+Primary parameter sets (NIST process, 2024):
+
+| Standard | Algorithm | Role in Chaincraft |
+|---|---|---|
+| FIPS 203 | **ML-KEM-768** (optional ML-KEM-1024 for high-assurance profiles) | PQC key encapsulation for transport and sealed sessions |
+| FIPS 204 | **ML-DSA-65** (optional ML-DSA-87) | PQC signatures on envelopes, transactions, consensus messages |
+| FIPS 205 | **SLH-DSA-SHA2-128s** or **SLH-DSA-SHAKE-128s** | Long-lived, infrequently rotated root keys (genesis, validator set roots, recovery) |
+
+**Hybrid transition (recommended default during migration):**
+
+| Hybrid | Classical + PQC | Use when |
+|---|---|---|
+| `ed25519+ml-dsa-65` | Ed25519 and ML-DSA-65 on the same 32-byte envelope digest | Envelopes, txs, hot consensus keys |
+| `x25519+ml-kem-768` | X25519 and ML-KEM-768 shared secrets combined (e.g. HKDF-SHA256) | `crypto.box`, peer session keys, WebRTC-adjacent channels |
+
+Wire envelope `v` stays 1. New `alg` string values and, where needed, `pk`
+/ `sig` encodings as hex (length implied by algorithm) are registered in
+`SPEC/wire-v1.md` §6 and feature specs. Nodes that do not implement PQC MUST
+reject unknown `alg` values without processing payload side effects.
+
+Cross-language interop targets **byte-identical** KEM ciphertexts, signature
+bytes, and hybrid combiner outputs. Golden vectors in `conformance/vectors/`
+are generated once from the Python reference path and consumed unmodified by
+Rust and TypeScript.
+
+#### Recommended dependencies (verified on registries, Dec 2026)
+
+Packages below are **maintained**, map to FIPS 203/204/205, and favor easy
+install (prebuilt wheels or pure Rust / pure JS) over a mandatory liboqs compile
+for end users.
+
+| Language | Primary (default recommendation) | Standards | Install / runtime | Why |
+|---|---|---|---|---|
+| **Python** | [`pqcrypto`](https://pypi.org/project/pqcrypto/) 1.0.0 | ML-KEM, ML-DSA, SLH-DSA | `pip install pqcrypto`; manylinux / macOS / Windows wheels (`cp39-abi3`) | One extra covers all three FIPS families without CMake or liboqs |
+| **Python** (pure, slower) | [`kyber-py`](https://pypi.org/project/kyber-py/) 1.2.0, [`dilithium-py`](https://pypi.org/project/dilithium-py/) 1.5.1 | ML-KEM (FIPS 203), ML-DSA (FIPS 204) | Pure Python ≥3.9; no native build | Vectors, CI without wheels, teaching; pair with `pqcrypto` for SLH-DSA |
+| **Python** (optional native) | [`liboqs-python`](https://pypi.org/project/liboqs-python/) 0.17.0 | Broad PQ suite via liboqs | Requires liboqs on the host | Accelerated lab setups only; not default for `pip install chaincraft` |
+| **Rust** | [`ml-kem`](https://crates.io/crates/ml-kem) 0.3.x, [`ml-dsa`](https://crates.io/crates/ml-dsa) 0.1.x, [`slh-dsa`](https://crates.io/crates/slh-dsa) 0.2.x | FIPS 203, 204, 205 | Pure Rust; `default-features = false` per crate docs | RustCrypto stacks; highest recent download volume on crates.io |
+| **Rust** (alternate pure API) | [`fips203`](https://crates.io/crates/fips203) 0.5.x, [`fips204`](https://crates.io/crates/fips204) 0.5.x, [`fips205`](https://crates.io/crates/fips205) 0.5.x | FIPS 203, 204, 205 | Pure Rust | Parallel implementations for cross-checking vectors |
+| **Rust** (optional FFI) | [`pqcrypto-mlkem`](https://crates.io/crates/pqcrypto-mlkem), [`pqcrypto-mldsa`](https://crates.io/crates/pqcrypto-mldsa), [`pqcrypto-sphincsplus`](https://crates.io/crates/pqcrypto-sphincsplus) | ML-KEM, ML-DSA, SPHINCS+ family | liboqs-backed | Optional performance path behind a Cargo feature |
+| **TypeScript** | [`@noble/post-quantum`](https://www.npmjs.com/package/@noble/post-quantum) 0.8.x | FIPS 203, 204, 205 (`ml-kem`, `ml-dsa`, `slh-dsa` subpaths) | Pure JS; works in browser, Node, and Playground | Matches Chaincraft’s `@chaincraft/core/browser` constraint (no native addons) |
+
+Suggested optional extras (names illustrative, exact feature IDs land with spec):
+
+```text
+pip install "chaincraft[pqc]"          # pulls pqcrypto
+cargo build --features chaincraft/pqc  # ml-kem + ml-dsa + slh-dsa
+npm install @chaincraft/core @noble/post-quantum
+```
+
+#### Phased milestones
+
+Each phase is a lockstep minor (or dedicated patch series if only docs and
+`planned` registry entries). No envelope `v` bump until an explicit 2.0 decision.
+
+**Phase 1: Crypto agility and algorithm-tagged material**
+
+- Extend `SPEC/wire-v1.md` §6 with a versioned algorithm registry (`alg` strings,
+  public key and signature byte lengths, hybrid encoding rules).
+- Plumb algorithm dispatch in all three `crypto` modules; verification remains
+  failure-safe (invalid, never uncaught exceptions on the receive path).
+- Add `ctl.hello` (or successor) fields for offered signature and KEM algorithms;
+  retain full interop with existing Ed25519-only peers.
+- Register features in `SPEC/features.yaml` as `planned`, then `implemented`
+  with vectors: `crypto.pqc.agility` (or split per primitive).
+- **Deliverable:** nodes can advertise and verify at least one PQC `alg` on test
+  envelopes while production defaults stay classical.
+
+**Phase 2: Post-quantum and hybrid signatures**
+
+- Implement **ML-DSA-65** and **hybrid Ed25519 + ML-DSA-65** for:
+  - wire envelopes (`id` digest unchanged; dual `sig` or structured hybrid field per spec),
+  - `chain.transfer` and preset block headers,
+  - consensus presets: PoA, PoS, PBFT, Transfer, Balance, UTXO (vote / proposal / commit paths).
+- Size budget: ML-DSA-65 signatures are ~3.3 KiB; gossip and Meshtastic fragment
+  paths must account for larger envelopes (spec maximum frame sizes, fragmentation).
+- **Deliverable:** `conformance/vectors/crypto-pqc-signatures.json` (and preset
+  replay slices) pass in Python, Rust, and TypeScript.
+
+**Phase 3: Post-quantum and hybrid transport key exchange**
+
+- Implement **ML-KEM-768** and **hybrid X25519 + ML-KEM-768** for `crypto.box` and
+  any future encrypted transport (browser data channel, TCP session upgrade).
+- Define KDF input order and domain separation strings in spec (parity-critical).
+- **Deliverable:** cross-language vectors for seal/open round-trips and hybrid
+  session keys; optional interop with recorded classical-only peers (classical-only mode).
+
+**Phase 4: Stateless hash-based signatures and Playground demo**
+
+- **SLH-DSA** (FIPS 205, SHA2-128s or SHAKE-128s profile) for long-lived keys:
+  genesis trust anchors, validator set commitments, slow-rotation recovery keys.
+- Document operational constraints (stateless signing CPU cost, signature size ~8 KiB
+  for 128s parameters) and restrict usage to low-frequency signing roles.
+- Browser **Playground preset**: pure JS demo using `@noble/post-quantum` (keygen,
+  sign envelope digest, verify) alongside existing Ed25519 controls.
+- **Deliverable:** vectors for SLH-DSA on fixed digests; Playground documents payload
+  limits for WebRTC / PeerJS gossip.
+
+#### Conformance and performance guardrails
+
+- **Vectors:** all PQC behaviour is pinned under `conformance/vectors/` with fixed
+  seeds and known answer tests aligned to NIST ACVP-style byte fixtures where available.
+- **Default install stays lean:** PQC crates and packages are optional extras; classical
+  Ed25519 / Schnorr / X25519 remain the default code path until a preset opts in.
+- **Payload budgeting:** document maximum safe message rates for Meshtastic fragments,
+  UDP datagram cap (65507 bytes), and browser gossip when ML-DSA or SLH-DSA signatures
+  dominate frame size; presets may cap concurrent PQC peers.
+- **Parity gate:** each phase updates `SPEC/features.yaml` in the same pull request as
+  the three manifests; `tools/parity_check.py` and `conformance/run_all.py` are mandatory.
+- **Security review:** hybrid combiner and algorithm identifier strings receive explicit
+  spec text to prevent downgrade and ambiguity attacks.
+
+### Octra Fork, FHE, and STARK Aggregation
+
+This track forks the Octra execution model into Chaincraft: deterministic **OCTB**
+bytecode on the **Octra VM**, **Applied** (AppliedML / AML) for on-chain programs,
+**HFHE / Circles** fully homomorphic encryption for private state, and a **Rust STARK
+aggregation** layer that compresses PQ signature checks, VM traces, and FHE
+state-transition proofs into compact block proofs. Wire envelope **`v` = 1** stays
+frozen; new execution, FHE, and proof artefacts are opt-in preset and registry
+features with lockstep spec and vectors where they affect observable node behaviour.
+Node consensus, networking, post-quantum cryptography, and STARK aggregation remain
+aligned with the **Quantum-Resistant Cryptography Roadmap** above and Chaincraft's
+existing Rust-centric mesh core.
+
+#### Recommended layer and language architecture
+
+| Layer | Language / runtime | Rationale |
+|---|---|---|
+| Node, consensus, networking, PQ crypto, STARK aggregation | **Rust** | Performance, memory safety, and mature PQ and STARK crate ecosystems; matches Chaincraft's production Rust node and parity-critical paths |
+| On-chain programs / private-state apps | **Applied (AML)** or **Rust/WASM** | Retain or refine Octra's **Applied** language (AppliedML / AML), which compiles to **OCTB** for the **Octra VM**, exposes standard types (`int`, `bool`, `address`, maps, structs, enums), keeps execution visible, and targets tokens, bridges, state machines, and encrypted-state apps (HFHE / Circles). Applied suits application logic, not node or consensus layers. Optional **Rust/WASM** complements Applied for general contracts that call FHE host functions |
+| Low-level FHE cryptographic core (HFHE / Circles) | **C++/OCaml via FFI** (selective Rust port) | Preserve performance and audit surface of the existing HFHE / Circles engine behind a narrow Rust FFI boundary first; port hot paths to Rust only where benchmarking and review justify it |
+
+#### Optional VM presets for programmable blockchain transactions
+
+Blockchain presets gain an optional execution layer **beside** base account-model and
+UTXO transfers (including block rewards from upcoming **1.21.0** work). The default
+stays lightweight; VM overhead applies only when a preset opts in.
+
+| Preset key | Execution engine | Scope |
+|---|---|---|
+| `none` (default) | No VM | Base transfers only (balance / UTXO + rewards); zero VM metering or state-root extension beyond existing mementos |
+| `wasm` | Deterministic Rust/WASM runtime | General-purpose deploy/call transactions; optional FHE host functions for encrypted arguments or state slots |
+| `octb` | Octra VM (OCTB bytecode) | Applied (AML) programs with HFHE / Circles encrypted state, bridges, and state machines |
+| `evm` | Embeddable Rust EVM (e.g. `revm`) | Solidity/EVM-compatible deploy/call on any blockchain preset; EVM gas metering; optional Ethereum JSON-RPC compatibility for tooling |
+| Custom / extensible | Registered backend | Third-party or experimental engines implementing the shared **ExecutionEngine** interface |
+
+**`VmPreset` / `ExecutionEngine` abstraction (all blockchain presets that enable a VM):**
+
+- Uniform **transaction payload dispatch**: classify and route base transfer vs.
+  contract deploy vs. contract call without forking block structure.
+- **Deterministic gas / metering** tied to preset parameters (block gas limit,
+  per-op costs for OCTB, WASM, or EVM, FHE op surcharges where applicable).
+- **State-transition hooks** into the active ledger model (balance, UTXO, or
+  hybrid) so VM writes and base transfers commit in one block.
+- **State-root commitments** (Merkle or memento digests) that cover VM storage and
+  encrypted-state handles consistently across validating nodes.
+- **Interop:** blocks may mix base transfers and VM transactions; validators that
+  set `vm: none` never accept VM payloads on that preset.
+
+Explorer and console surfaces (`cli.console`, `cli.explorer`) should expose active
+`VmPreset`, gas usage summaries, and proof aggregation status when STARK batching is
+enabled on the node.
+
+#### Decoupled consensus and detached block execution
+
+This track splits **block proposal, lightweight verification, and ordering** (the
+consensus hot path) from **block execution** (a detached execution pipeline). Consensus
+finalizes an ordered transaction list as soon as structural, proposer, and cheap
+precheck rules pass. It does not wait for VM (`wasm`, `evm`, `octb`), HFHE /
+Circles, or full state-transition execution. Working feature id (illustrative):
+`consensus.detached_execution`.
+
+**Core pipeline**
+
+- **Consensus-time work:** validate block structure, proposer / consensus rules,
+  transaction syntax, signatures, nonce ordering, and configured fee / balance /
+  reserve prechecks; enforce max block size and transaction count for DoS bounds.
+- **Finalize immediately:** commit the ordered transaction list and consensus
+  metadata (height, parent hash, consensus votes) without requiring a fresh
+  execution state root in the same block.
+- **Detached execution:** a worker (in-process queue or dedicated executor) replays
+  finalized blocks, runs VM and ledger transitions, emits per-transaction receipts,
+  and advances the execution state on a deterministic schedule.
+
+**Execution failure without block invalidation**
+
+Individual transactions MAY **revert or fail** during detached execution. A failed
+transaction produces a **deterministic failed receipt** (status, gas used, logs as
+applicable) and charges inclusion / execution fees where the preset configures them.
+The failure does **not** invalidate an already-finalized block and does **not** stall
+consensus voting on the next height.
+
+**Why this accelerates the chain (and pairs with VM presets, FHE, and STARKs)**
+
+| Benefit | Mechanism |
+|---|---|
+| Shorter `block_time_ms` | Block production is no longer gated on slow WASM, OCTB, EVM, or HFHE work |
+| Pipelining | Execution of block *H* overlaps proposal and voting on block *H + 1* |
+| Parallelism | Disjoint state accesses within a block may execute concurrently behind a deterministic merge rule |
+| Delayed state-root commitments | Commit execution state root of block *H − k* in block *H* (`execution_lag` / *k* configurable); validators stay aligned on deterministic execution while provers get a stable window |
+| STARK batching | Detached execution hands traces to the **Rust STARK aggregation** layer; lag *k* matches proof generation and recursive verify cadence |
+
+**Preset configuration and compatibility**
+
+| Key | Values | Default |
+|---|---|---|
+| `execution_mode` | `sync` (execute before finalize) \| `detached` / `deferred` (decoupled pipeline) | `sync` for backward compatibility |
+| `execution_lag` | Non-negative integer *k* for delayed state-root header fields | `0` in `sync`; preset-defined in `detached` (e.g. 2 to 32) |
+
+Wire envelope **`v` = 1** stays frozen. Delayed state-root fields in block headers,
+execution receipt envelopes (including failed-tx status), executor lag metrics on
+`cli.console` / `cli.explorer`, and registry entries are **additive** preset features
+with lockstep spec (`SPEC/features/consensus-detached-execution.md` or equivalent),
+`SPEC/features.yaml` updates, and cross-language vectors under
+`conformance/vectors/`.
+
+**Design and safety requirements**
+
+- **Deterministic failure semantics:** a reverted transaction never mutates application
+  state beyond any configured fee deduction; every node emits the same receipt bytes
+  for the same finalized block and execution inputs.
+- **Consensus-time spam bounds:** signature verification, size limits, and optional
+  balance / fee reserves must reject unexecutable spam before it enters the detached
+  executor queue.
+- **Reorg and finality alignment:** execution replays follow the same canonical chain
+  choice as consensus; receipts for orphaned blocks are discarded per spec.
+- **Bounded lag backpressure:** if execution falls behind a configurable safety
+  watermark (e.g. finalized height minus executed height exceeds `max_execution_lag`),
+  nodes MAY pause auto-produce, throttle ingress, or shed load until the executor
+  catches up. Consensus does not silently fork execution state.
+
+**Phased increments (spec-first, vector-backed)**
+
+**Phase A: Specification and `sync` baseline**
+
+- Normative split between consensus validation and execution replay; receipt encoding
+  for success and deterministic failure.
+- Registry `planned` entries; vectors for receipt bytes and lag-*k* header commitments
+  on a minimal transfer-only preset.
+
+**Phase B: Detached executor and delayed state roots**
+
+- `execution_mode: detached` on selected blockchain presets; executor worker API in
+  Rust with Python and TypeScript parity for replay-only nodes and tests.
+- Delayed state-root header fields, `cli.console` lag / throughput metrics, explorer
+  views for executed vs. finalized height.
+
+**Phase C: VM, FHE, and STARK integration**
+
+- Wire detached execution to `ExecutionEngine` presets (`wasm`, `octb`, `evm`) and HFHE
+  transitions without blocking `block_time_ms`.
+- Optional parallel execution scheduler with spec-pinned merge order; STARK trace export
+  aligned with `execution_lag` and Phase 3 STARK milestones above.
+
+#### Phased engineering milestones
+
+Each phase below is a spec-first, vector-backed increment. Phases may ship as
+dedicated registry features or as grouped lockstep minors; they do not imply an
+envelope `v` bump.
+
+**Phase 1: Octra VM and OCTB execution integration**
+
+- Embed a deterministic **OCTB bytecode runtime** as a Chaincraft Rust
+  protocol / state-machine backend behind **`ExecutionEngine`** with `octb` preset.
+- Gas and metering, VM storage commitments, and state-root hooks aligned with
+  existing `StateMemento` / Merkle rules.
+- **Applied (AML) to OCTB** compiler and SDK integration: host-call ABI for private
+  state, local test harness, reference private token, bridge, and state-machine apps.
+- Wire **`wasm`** and **`evm`** presets (deterministic WASM engine and embeddable
+  EVM via `revm` or equivalent) sharing the same dispatch and metering interface;
+  optional Ethereum JSON-RPC subset for `evm` presets; FHE host calls optional in
+  a later phase.
+
+**Phase 2: HFHE / Circles FHE engine integration**
+
+- Safe Rust **FFI bindings** to the C++/OCaml HFHE / Circles core: key generation,
+  ciphertext serialization, homomorphic evaluation, threshold / Circles decryption.
+- **Deterministic parameter sets** pinned in spec and vectors; rejection of unknown
+  parameter IDs on the receive path.
+- Client-side encryption and decryption wrappers in Python (`chaincraft`) and
+  TypeScript (`@chaincraft/core`) SDKs; Rust remains the verifier and executor of
+  on-chain FHE transitions.
+
+**Phase 3: Rust STARK aggregation layer**
+
+- Integrate a mature Rust STARK stack (evaluate **Plonky3**, **Winterfell**, or
+  **Stwo**) to batch and recursively aggregate:
+  - post-quantum and hybrid signature verification (from the PQ roadmap),
+  - VM execution traces (`wasm`, `octb`, and `evm`),
+  - FHE state-transition proofs where the preset requires them.
+- Compact **block proofs** verifiable by light clients; wire-protocol message types
+  for proof gossip and `cli.console` / explorer inspection hooks.
+
+**Phase 4: Chaincraft core alignment (consensus, networking, PQ crypto, tooling)**
+
+- Connect execution, FHE, and STARK pipeline to Chaincraft Rust **P2P networking**
+  and consensus presets (including configurable **`block_time_ms`**).
+- **Quantum-Resistant Cryptography Roadmap** integration: FIPS 203/204/205 hybrid
+  material on envelopes, transactions, and consensus votes where presets opt in.
+- Telemetry for proof sizes, prover latency, and FHE op counts on operator surfaces.
+
+**Phase 5: Verification, benchmarking, and security gates**
+
+- Cross-language test vectors for OCTB replay, WASM and EVM determinism, FHE
+  round-trips, and STARK verify paths.
+- FFI fuzzing and memory-safety checks on the HFHE / Circles boundary.
+- STARK prover/verifier latency and proof-size benchmarks against preset gas limits.
+- External cryptographic audit gates before production presets advertise `octb`,
+  `evm`, or FHE-enabled `wasm` on public networks.
+
+### 2.0
+
+2.0 is reserved for a breaking change that cannot ship as a 1.x minor —
+typically a new wire envelope (`v` > 1). Until then, envelope `v` stays 1, and
+new capabilities keep landing as lockstep 1.x releases.
+
+A 2.0 would also be the place to treat production-grade channels (real mail,
+ICE/TURN, radio) and a browser-first mesh as default deployments rather than
+optional adapters. Applications such as `nostraft` stay **outside** this
+repository and consume the published packages.
+
+---
+
+## 7. Versioning
+
+Full parity implies **lockstep releases**. All three packages and
+`SPEC/release.yaml` carry the same version:
+
+```
+chaincraft (PyPI)          1.20.2
+chaincraft (crates.io)     1.20.2
+@chaincraft/core (npm)     1.20.2
+SPEC/release.yaml          1.20.2
+```
+
+The git tag is `v1.20.2`. A later minor version still ships all three together.
+A language cannot ship a minor version alone, because a minor version means a
+new feature, and a new feature means all three have it.
+
+Patch releases MAY be per-language for language-specific bug fixes, tagged
+`v1.0.1-python`.
+
+The wire protocol keeps its own number, envelope `v` = 1. It does not move when
+the spec release moves.
+
+---
+
+## 8. Working rules
+
+1. **Spec first.** A feature is specified in `SPEC/` before implementation.
+   Pull requests adding behaviour with no spec entry are closed.
+2. **Vectors with the first implementation.** The language that implements
+   first writes the vectors. Porting without vectors is guesswork.
+3. **Registry updated in the same pull request.** `SPEC/features.yaml` is never
+   updated retroactively.
+4. **Atomic cross-language changes.** A spec change plus three implementations
+   lands in one pull request when possible. This is why it is a monorepo.
+5. **Changed vectors need justification.** A diff under `conformance/vectors/`
+   requires an explicit explanation in the pull request description.
+6. **`exempt` needs a reviewer.** Self-approved exemptions are how parity
+   commitments quietly die.
+7. **Path-filtered CI, unfiltered parity gate.** A TypeScript-only pull request
+   skips the Rust suite but never skips `parity_check`.
+8. **Spec release stays in lockstep.** `SPEC/release.yaml` matches the three
+   package versions. The parity gate fails when a stamp drifts.
+
+See `AGENTS.md` for the contributor contract, human and agent alike.
